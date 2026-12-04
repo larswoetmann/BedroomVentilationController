@@ -21,7 +21,7 @@
 const char* firmwareUrl = "https://raw.githubusercontent.com/larswoetmann/BedroomVentilationController/refs/heads/main/BedroomVentilationController/latest-release/BedroomVentilationController.ino.bin";
 const char* versionUrl = "https://raw.githubusercontent.com/larswoetmann/BedroomVentilationController/refs/heads/main/BedroomVentilationController/latest-release/version.txt";
 // Current firmware version
-const char* currentFirmwareVersion = "1.0"; //Remember to update this, and remember to update the version number in version.txt
+const char* currentFirmwareVersion = "1.1"; //Remember to update this, and remember to update the version number in version.txt
 
 
 // Danish wall-clock time: CET in winter, CEST in summer.
@@ -61,47 +61,73 @@ String usbEnumerationLog;
 constexpr size_t MODE_SETTING_COUNT = 9;
 constexpr size_t FAN_MODE_SETTING_COUNT = 8;
 constexpr size_t ROOM_TEMPERATURE_MODE_SETTING_INDEX = 8;
-constexpr size_t IMMEDIATE_SETTING_COUNT = 8;
+constexpr size_t IMMEDIATE_SETTING_COUNT = 12;
+constexpr size_t CTS400_SETTINGS_LIST_COUNT =
+    MODE_SETTING_COUNT + IMMEDIATE_SETTING_COUNT;
 
 static_assert(FAN_MODE_SETTING_COUNT + 1 == MODE_SETTING_COUNT,
               "Mode settings must contain eight fan levels and RTS.");
 
-enum class Cts400SettingKind {
-  IntegerRange,
-  HighHumidityLevel
-};
+// The CTS400 protocol carries a sign and five digits ("%+06d").
+constexpr int CTS400_VALUE_MINIMUM = -99999;
+constexpr int CTS400_VALUE_MAXIMUM = 99999;
 
 struct Cts400SettingDefinition {
   const char* code;
   const char* key;
   const char* name;
-  int minimum;
-  int maximum;
-  Cts400SettingKind kind;
 };
+const Cts400SettingDefinition& cts400ListSetting(size_t index);
 
 const Cts400SettingDefinition MODE_SETTING_DEFINITIONS[] = {
-    {"F1I", "f1i", "Supply fan level 1 (%)", 20, 100, Cts400SettingKind::IntegerRange},
-    {"F2I", "f2i", "Supply fan level 2 (%)", 20, 100, Cts400SettingKind::IntegerRange},
-    {"F3I", "f3i", "Supply fan level 3 (%)", 20, 100, Cts400SettingKind::IntegerRange},
-    {"F4I", "f4i", "Supply fan level 4 (%)", 20, 100, Cts400SettingKind::IntegerRange},
-    {"F1O", "f1o", "Extract fan level 1 (%)", 20, 100, Cts400SettingKind::IntegerRange},
-    {"F2O", "f2o", "Extract fan level 2 (%)", 20, 100, Cts400SettingKind::IntegerRange},
-    {"F3O", "f3o", "Extract fan level 3 (%)", 20, 100, Cts400SettingKind::IntegerRange},
-    {"F4O", "f4o", "Extract fan level 4 (%)", 20, 100, Cts400SettingKind::IntegerRange},
-    {"RTS", "rts", "Wanted room temperature", 0, 28, Cts400SettingKind::IntegerRange},
+    {"F1I", "f1i", "Supply fan level 1 (%)"},
+    {"F2I", "f2i", "Supply fan level 2 (%)"},
+    {"F3I", "f3i", "Supply fan level 3 (%)"},
+    {"F4I", "f4i", "Supply fan level 4 (%)"},
+    {"F1O", "f1o", "Extract fan level 1 (%)"},
+    {"F2O", "f2o", "Extract fan level 2 (%)"},
+    {"F3O", "f3o", "Extract fan level 3 (%)"},
+    {"F4O", "f4o", "Extract fan level 4 (%)"},
+    {"RTS", "rts", "Wanted room temperature"},
 };
 
+// Not mode-specific: these live only in the Nilan CTS400 Unit (ADR 0002).
+// Order follows Nilan's own settings configuration.
 const Cts400SettingDefinition IMMEDIATE_SETTING_DEFINITIONS[] = {
-    {"SWT", "swt", "Summer/winter threshold", 5, 20, Cts400SettingKind::IntegerRange},
-    {"DST", "dst", "De-icing start setting", 1, 5, Cts400SettingKind::IntegerRange},
-    {"DSP", "dsp", "De-icing stop setting", 5, 10, Cts400SettingKind::IntegerRange},
-    {"DMT", "dmt", "Maximum de-icing time", 5, 60, Cts400SettingKind::IntegerRange},
-    {"FCP", "fcp", "Filter-change period", 0, 360, Cts400SettingKind::IntegerRange},
-    {"DBS", "dbs", "Regulation dead band", 0, 4, Cts400SettingKind::IntegerRange},
-    {"LHL", "lhl", "Low-humidity fan level", 0, 3, Cts400SettingKind::IntegerRange},
-    {"HHL", "hhl", "High-humidity fan level", 0, 4, Cts400SettingKind::HighHumidityLevel},
+    {"SWT", "swt", "Summer/winter threshold"},
+    {"SWD", "swd", "Summer/winter setting"},
+    {"DST", "dst", "De-icing start setting"},
+    {"DTI", "dti", "De-icing interval"},
+    {"DSP", "dsp", "De-icing stop setting"},
+    {"DMT", "dmt", "Maximum de-icing time"},
+    {"DDT", "ddt", "De-icing duration setting"},
+    {"FCP", "fcp", "Filter-change period"},
+    {"DBS", "dbs", "Regulation dead band"},
+    {"LOT", "lot", "Low outdoor-temperature setting"},
+    {"LHL", "lhl", "Low-humidity fan level"},
+    {"HHL", "hhl", "High-humidity fan level"},
 };
+
+static_assert(sizeof(IMMEDIATE_SETTING_DEFINITIONS) /
+                      sizeof(IMMEDIATE_SETTING_DEFINITIONS[0]) ==
+                  IMMEDIATE_SETTING_COUNT,
+              "IMMEDIATE_SETTING_COUNT must match the definitions.");
+
+// Keys that older ventilation.cfg files contain for settings that are no
+// longer stored on the SD card. They are accepted and ignored.
+const char* const LEGACY_CONFIG_KEYS[] = {"swt", "dst", "dsp", "dmt",
+                                          "fcp", "dbs", "lhl", "hhl"};
+
+// CTS400 Settings List order: mode-owned settings first, then unit settings.
+bool isModeOwnedListSetting(size_t index) {
+  return index < MODE_SETTING_COUNT;
+}
+
+const Cts400SettingDefinition& cts400ListSetting(size_t index) {
+  return isModeOwnedListSetting(index)
+             ? MODE_SETTING_DEFINITIONS[index]
+             : IMMEDIATE_SETTING_DEFINITIONS[index - MODE_SETTING_COUNT];
+}
 
 enum class ControllerStatus {
   NotSet,
@@ -123,7 +149,6 @@ struct ControllerConfiguration {
   int winterEndDate;
   int dayModeSettings[MODE_SETTING_COUNT];
   int nightModeSettings[MODE_SETTING_COUNT];
-  int immediateSettings[IMMEDIATE_SETTING_COUNT];
   bool useStaticIp;
   IPAddress staticIp;
   IPAddress staticGateway;
@@ -143,10 +168,15 @@ EMailSender emailSender(EMAIL_SENDER_ADDRESS, EMAIL_SMTP_PASSWORD,
 void blinkError(int count);
 void handleHomepage();
 void handleSettingsUpdate();
-void handleCts400SettingApply();
+void handleCts400SettingsUpdate();
 String statusName(ControllerStatus controllerStatus);
-bool parseCts400Setting(const String& text,
-                        const Cts400SettingDefinition& definition, int& value);
+bool parseCts400Setting(const String& text, int& value);
+bool parseNilanInteger(const String& raw, int& value);
+bool getNilanParameter(const char* parameter, String& value);
+bool setNilanParameter(const char* parameter, int value);
+bool connectToNilan();
+bool connectNetwork();
+bool setTime();
 bool parseFormConfiguration(ControllerConfiguration& updated);
 bool saveConfiguration(const ControllerConfiguration& updated);
 void appendCts400Input(String& page, const String& fieldName,
@@ -260,14 +290,18 @@ bool parseDate(const String& text, int& date) {
   return true;
 }
 
-bool parseCts400Setting(const String& text,
-                        const Cts400SettingDefinition& definition,
-                        int& value) {
-  if (!parseInteger(text, definition.minimum, definition.maximum, value)) {
-    return false;
-  }
-  return definition.kind != Cts400SettingKind::HighHumidityLevel ||
-         value == 0 || value >= 2;
+// No per-setting limits: only a whole number the protocol can carry. The
+// Nilan CTS400 Unit's own OK/rejection reply is the real check (ADR 0002).
+bool parseCts400Setting(const String& text, int& value) {
+  String trimmed = text;
+  trimmed.trim();
+  return parseInteger(trimmed, CTS400_VALUE_MINIMUM, CTS400_VALUE_MAXIMUM,
+                      value);
+}
+
+// Converts a CTS400 reply such as "+00020" or "-00003" to a plain integer.
+bool parseNilanInteger(const String& raw, int& value) {
+  return parseCts400Setting(raw, value);
 }
 
 bool parseIpAddress(const String& text, IPAddress& address) {
@@ -306,7 +340,6 @@ bool loadConfiguration() {
   bool foundWinterEnd = false;
   bool foundDayMode[MODE_SETTING_COUNT] = {};
   bool foundNightMode[MODE_SETTING_COUNT] = {};
-  bool foundImmediate[IMMEDIATE_SETTING_COUNT] = {};
   bool foundStaticIp = false;
   bool foundStaticGateway = false;
   bool foundStaticSubnet = false;
@@ -378,22 +411,19 @@ bool loadConfiguration() {
         const String dayKey = String("day_") + MODE_SETTING_DEFINITIONS[i].key;
         const String nightKey = String("night_") + MODE_SETTING_DEFINITIONS[i].key;
         if (key == dayKey && !foundDayMode[i]) {
-          parsed = parseCts400Setting(value, MODE_SETTING_DEFINITIONS[i],
-                                      loaded.dayModeSettings[i]);
+          parsed = parseCts400Setting(value, loaded.dayModeSettings[i]);
           foundDayMode[i] = parsed;
         } else if (key == nightKey && !foundNightMode[i]) {
-          parsed = parseCts400Setting(value, MODE_SETTING_DEFINITIONS[i],
-                                      loaded.nightModeSettings[i]);
+          parsed = parseCts400Setting(value, loaded.nightModeSettings[i]);
           foundNightMode[i] = parsed;
         }
       }
     }
     if (!parsed) {
-      for (size_t i = 0; i < IMMEDIATE_SETTING_COUNT && !parsed; ++i) {
-        if (key == IMMEDIATE_SETTING_DEFINITIONS[i].key && !foundImmediate[i]) {
-          parsed = parseCts400Setting(value, IMMEDIATE_SETTING_DEFINITIONS[i],
-                                      loaded.immediateSettings[i]);
-          foundImmediate[i] = parsed;
+      for (const char* legacyKey : LEGACY_CONFIG_KEYS) {
+        if (key == legacyKey) {
+          parsed = true;
+          break;
         }
       }
     }
@@ -407,11 +437,6 @@ bool loadConfiguration() {
 
   for (size_t i = 0; i < MODE_SETTING_COUNT; ++i) {
     if (!foundDayMode[i] || !foundNightMode[i]) {
-      return false;
-    }
-  }
-  for (size_t i = 0; i < IMMEDIATE_SETTING_COUNT; ++i) {
-    if (!foundImmediate[i]) {
       return false;
     }
   }
@@ -456,15 +481,10 @@ bool parseFormConfiguration(ControllerConfiguration& updated) {
     const String dayField = String("day_") + MODE_SETTING_DEFINITIONS[i].key;
     const String nightField = String("night_") + MODE_SETTING_DEFINITIONS[i].key;
     if (!webServer.hasArg(dayField) || !webServer.hasArg(nightField) ||
-        !parseCts400Setting(webServer.arg(dayField), MODE_SETTING_DEFINITIONS[i],
-                            updated.dayModeSettings[i]) ||
-        !parseCts400Setting(webServer.arg(nightField), MODE_SETTING_DEFINITIONS[i],
-                            updated.nightModeSettings[i])) {
+        !parseCts400Setting(webServer.arg(dayField), updated.dayModeSettings[i]) ||
+        !parseCts400Setting(webServer.arg(nightField), updated.nightModeSettings[i])) {
       return false;
     }
-  }
-  for (size_t i = 0; i < IMMEDIATE_SETTING_COUNT; ++i) {
-    updated.immediateSettings[i] = configuration.immediateSettings[i];
   }
 
   updated.useStaticIp = webServer.hasArg("use_static_ip");
@@ -515,10 +535,6 @@ bool saveConfiguration(const ControllerConfiguration& updated) {
                     updated.dayModeSettings[i]) > 0 &&
         file.printf("night_%s = %d\n", MODE_SETTING_DEFINITIONS[i].key,
                     updated.nightModeSettings[i]) > 0;
-  }
-  for (size_t i = 0; i < IMMEDIATE_SETTING_COUNT && wroteAll; ++i) {
-    wroteAll = file.printf("%s = %d\n", IMMEDIATE_SETTING_DEFINITIONS[i].key,
-                            updated.immediateSettings[i]) > 0;
   }
   wroteAll = wroteAll &&
       (!updated.useStaticIp ||
@@ -678,27 +694,6 @@ const NilanReportField NILAN_REPORT_FIELDS[] = {
     {"ALR", "Alarm status"},
     {"MBV", "Mainboard software version"},
     {"FL0", "Selected fan level"},
-    {"F1I", "Supply fan level 1 (%)"},
-    {"F2I", "Supply fan level 2 (%)"},
-    {"F3I", "Supply fan level 3 (%)"},
-    {"F4I", "Supply fan level 4 (%)"},
-    {"F1O", "Extract fan level 1 (%)"},
-    {"F2O", "Extract fan level 2 (%)"},
-    {"F3O", "Extract fan level 3 (%)"},
-    {"F4O", "Extract fan level 4 (%)"},
-    {"SWT", "Summer/winter threshold"},
-    {"SWD", "Summer/winter setting"},
-    {"DST", "De-icing start setting"},
-    {"DTI", "De-icing interval"},
-    {"DSP", "De-icing stop setting"},
-    {"DMT", "Maximum de-icing time"},
-    {"DDT", "De-icing duration setting"},
-    {"RTS", "Wanted room temperature"},
-    {"FCP", "Filter-change period"},
-    {"DBS", "Regulation dead band"},
-    {"LOT", "Low outdoor-temperature setting"},
-    {"LHL", "Low-humidity fan level"},
-    {"HHL", "High-humidity fan level"},
     {"GFI", "Current supply fan level"},
     {"GFO", "Current extract fan level"},
     {"GT3", "T3 extract-air temperature"},
@@ -711,7 +706,7 @@ const NilanReportField NILAN_REPORT_FIELDS[] = {
 String buildNilanReport() {
   String report;
   report.reserve(3500);
-  report += "<h2>CTS400 report</h2>";
+  report += "<h2>CTS400 readings</h2>";
   report += "<table border=\"1\" cellpadding=\"4\" cellspacing=\"0\">";
   report += "<tr><th>Value</th><th>Code</th><th>Raw reading</th></tr>";
 
@@ -731,6 +726,103 @@ String buildNilanReport() {
   return report;
 }
 
+// Reads every CTS400 Settings List value from the unit. A value that cannot
+// be read or parsed is marked unreadable.
+void readCts400SettingsList(int values[], bool readable[]) {
+  for (size_t i = 0; i < CTS400_SETTINGS_LIST_COUNT; ++i) {
+    String raw;
+    readable[i] = getNilanParameter(cts400ListSetting(i).code, raw) &&
+                  parseNilanInteger(raw, values[i]);
+  }
+}
+
+const char* cts400ListGroupHeading(size_t index) {
+  if (index == 0) {
+    return "Mode-owned (temporary)";
+  }
+  if (index == MODE_SETTING_COUNT) {
+    return "Unit settings";
+  }
+  return nullptr;
+}
+
+// Read-only table of current setting values, used in notification emails.
+String buildCts400SettingsTable() {
+  int values[CTS400_SETTINGS_LIST_COUNT];
+  bool readable[CTS400_SETTINGS_LIST_COUNT];
+  readCts400SettingsList(values, readable);
+
+  String table;
+  table.reserve(2500);
+  table += "<h2>CTS400 settings</h2>";
+  table += "<table border=\"1\" cellpadding=\"4\" cellspacing=\"0\">";
+  table += "<tr><th>Setting</th><th>Code</th><th>Value</th></tr>";
+  for (size_t i = 0; i < CTS400_SETTINGS_LIST_COUNT; ++i) {
+    const char* heading = cts400ListGroupHeading(i);
+    if (heading != nullptr) {
+      table += "<tr><th colspan=\"3\">";
+      table += heading;
+      table += "</th></tr>";
+    }
+    table += "<tr><td>";
+    table += cts400ListSetting(i).name;
+    table += "</td><td>";
+    table += cts400ListSetting(i).code;
+    table += "</td><td>";
+    table += readable[i] ? String(values[i]) : String("unavailable");
+    table += "</td></tr>";
+  }
+  table += "</table>";
+  return table;
+}
+
+// The editable CTS400 Settings List. Each readable row submits its edited
+// value ("v_<code>") together with the value read at page load ("o_<code>"),
+// so only changed values are sent. Unreadable rows submit nothing.
+void appendCts400SettingsList(String& page) {
+  int values[CTS400_SETTINGS_LIST_COUNT];
+  bool readable[CTS400_SETTINGS_LIST_COUNT];
+  readCts400SettingsList(values, readable);
+
+  page += "<h2>CTS400 settings</h2>";
+  page += "<p>Values are read live from the Nilan CTS400 Unit. Only changed values are sent when you press Update.</p>";
+  page += "<form method=\"post\" action=\"/cts400\"><table>";
+  page += "<tr><th>Code</th><th>Setting</th><th>Value</th><th></th></tr>";
+  for (size_t i = 0; i < CTS400_SETTINGS_LIST_COUNT; ++i) {
+    const Cts400SettingDefinition& definition = cts400ListSetting(i);
+    const char* heading = cts400ListGroupHeading(i);
+    if (heading != nullptr) {
+      page += "<tr><th colspan=\"4\">";
+      page += heading;
+      page += "</th></tr>";
+    }
+    page += "<tr><td><code>";
+    page += definition.code;
+    page += "</code></td><td>";
+    page += definition.name;
+    page += "</td><td>";
+    if (readable[i]) {
+      page += "<input type=\"number\" step=\"1\" required name=\"v_";
+      page += definition.code;
+      page += "\" value=\"";
+      page += String(values[i]);
+      page += "\"><input type=\"hidden\" name=\"o_";
+      page += definition.code;
+      page += "\" value=\"";
+      page += String(values[i]);
+      page += "\">";
+    } else {
+      page += "<input type=\"number\" disabled placeholder=\"unavailable\">";
+    }
+    page += "</td><td>";
+    if (isModeOwnedListSetting(i)) {
+      page += "<small>temporary – reset at next mode change</small>";
+    }
+    page += "</td></tr>";
+  }
+  page += "</table><button type=\"submit\">Update</button></form>";
+}
+
 void appendSettingsRow(String& page, const char* name, const String& value) {
   page += "<tr><th>";
   page += name;
@@ -743,12 +835,8 @@ void appendCts400Input(String& page, const String& fieldName,
                        const Cts400SettingDefinition& definition, int value) {
   page += "<label>";
   page += definition.name;
-  page += " <input type=\"number\" name=\"";
+  page += " <input type=\"number\" step=\"1\" name=\"";
   page += fieldName;
-  page += "\" min=\"";
-  page += String(definition.minimum);
-  page += "\" max=\"";
-  page += String(definition.maximum);
   page += "\" required value=\"";
   page += String(value);
   page += "\"> <code>";
@@ -855,33 +943,15 @@ void appendSettings(String& page) {
                   configuration.useStaticIp ? configuration.staticDns.toString() : "");
   page += "<p>Restart the controller after changing network settings.</p></fieldset>";
   page += "<button type=\"submit\">Save settings</button></form>";
-
-  page += "<h2>Apply CTS400 settings</h2>";
-  page += "<p>These settings are stored and sent to the Nilan CTS400 Unit immediately.</p>";
-  for (size_t i = 0; i < IMMEDIATE_SETTING_COUNT; ++i) {
-    const Cts400SettingDefinition& definition = IMMEDIATE_SETTING_DEFINITIONS[i];
-    page += "<form method=\"post\" action=\"/cts400\"><label>";
-    page += definition.name;
-    page += " <input type=\"number\" name=\"value\" min=\"";
-    page += String(definition.minimum);
-    page += "\" max=\"";
-    page += String(definition.maximum);
-    page += "\" required value=\"";
-    page += String(configuration.immediateSettings[i]);
-    page += "\"> <code>";
-    page += definition.code;
-    page += "</code></label><input type=\"hidden\" name=\"setting\" value=\"";
-    page += definition.key;
-    page += "\"><button type=\"submit\">Apply</button></form>";
-  }
 }
 
 void handleHomepage() {
   String page;
-  page.reserve(8000);
+  page.reserve(12000);
   page += "<!doctype html><html lang=\"en\"><head>";
   page += "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">";
-  page += "<meta http-equiv=\"refresh\" content=\"60\"><title>Bedroom ventilation</title>";
+  // No auto-refresh: it would discard values being edited in the settings list.
+  page += "<title>Bedroom ventilation</title>";
   page += "<style>body{font-family:system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;color:#17211b}"
           "table{border-collapse:collapse;width:100%;margin:1rem 0 2rem}th,td{border:1px solid #ccd5cf;padding:.55rem;text-align:left}"
           "th{background:#edf4ef}h1{margin-bottom:.2rem}.status{font-weight:700;color:#0a6b32}code{background:#eef1ef;padding:.1rem .25rem}</style>";
@@ -889,15 +959,18 @@ void handleHomepage() {
   page += statusName(status);
   page += "</p>";
   if (!lastCts400Result.isEmpty()) {
+    String result = escapeHtml(lastCts400Result);
+    result.replace("\n", "<br>");
     page += "<p>";
-    page += escapeHtml(lastCts400Result);
+    page += result;
     page += "</p>";
   }
 
   appendSettings(page);
-  page += "<h2>Nilan CTS400 output</h2>";
-  page += "<p>This page reads the supported CTS400 fields when opened. It can take a few seconds.</p>";
+  page += "<h2>Nilan CTS400 Unit</h2>";
+  page += "<p>This page reads the CTS400 settings and readings when opened. It can take a few seconds.</p>";
   if (connectToNilan()) {
+    appendCts400SettingsList(page);
     page += buildNilanReport();
   } else {
     page += "<p>Unable to connect to the Nilan unit.</p>";
@@ -925,49 +998,94 @@ void handleSettingsUpdate() {
   webServer.send(303);
 }
 
-void handleCts400SettingApply() {
-  if (!webServer.hasArg("setting") || !webServer.hasArg("value")) {
-    webServer.send(400, "text/plain", "Missing CTS400 setting or value.");
-    return;
+bool sendCts400UpdateEmail(const String& changesHtml) {
+  if (!connectNetwork()) {
+    return false;
+  }
+  EMailSender::EMailMessage message;
+  message.subject = "Bedroom ventilation CTS400 settings updated";
+  message.message = "<p>CTS400 settings were updated from the Local Control Page.</p>";
+  message.message += changesHtml;
+  return emailSender.send(EMAIL_RECIPIENT_ADDRESS, message).status;
+}
+
+// Sends every changed CTS400 Settings List value to the unit, continuing
+// past failures. The redirect reloads the page, which re-reads every value
+// from the unit. Failures deliberately do not set ErrorNilan: that would make
+// the control loop re-apply the mode and wipe successful Temporary CTS400 Edits.
+void handleCts400SettingsUpdate() {
+  int newValues[CTS400_SETTINGS_LIST_COUNT];
+  int oldValues[CTS400_SETTINGS_LIST_COUNT];
+  bool changed[CTS400_SETTINGS_LIST_COUNT] = {};
+  size_t changedCount = 0;
+
+  for (size_t i = 0; i < CTS400_SETTINGS_LIST_COUNT; ++i) {
+    const char* code = cts400ListSetting(i).code;
+    const String newField = String("v_") + code;
+    const String oldField = String("o_") + code;
+    if (!webServer.hasArg(newField) || !webServer.hasArg(oldField)) {
+      continue;  // Unreadable at page load: never sent.
+    }
+    if (!parseCts400Setting(webServer.arg(newField), newValues[i]) ||
+        !parseCts400Setting(webServer.arg(oldField), oldValues[i])) {
+      webServer.send(400, "text/plain",
+                     String("Invalid value for ") + code +
+                         ". Use a whole number.");
+      return;
+    }
+    changed[i] = newValues[i] != oldValues[i];
+    if (changed[i]) {
+      ++changedCount;
+    }
   }
 
-  const String requestedKey = webServer.arg("setting");
-  for (size_t i = 0; i < IMMEDIATE_SETTING_COUNT; ++i) {
-    const Cts400SettingDefinition& definition = IMMEDIATE_SETTING_DEFINITIONS[i];
-    if (requestedKey != definition.key) {
-      continue;
-    }
-
-    int value;
-    if (!parseCts400Setting(webServer.arg("value"), definition, value)) {
-      webServer.send(400, "text/plain", "Invalid CTS400 value.");
-      return;
-    }
-
-    ControllerConfiguration updated = configuration;
-    updated.immediateSettings[i] = value;
-    if (!saveConfiguration(updated)) {
-      webServer.send(500, "text/plain",
-                     "Could not save ventilation.cfg to the SD card.");
-      return;
-    }
-    configuration = updated;
-
-    if (!connectToNilan() || !setNilanParameter(definition.code, value)) {
-      lastCts400FailureCode = definition.code;
-      lastCts400Result = String("Saved ") + definition.code +
-          ", but applying it to the Nilan CTS400 Unit failed.";
-      status = ControllerStatus::ErrorNilan;
-    } else {
-      lastCts400FailureCode = "";
-      lastCts400Result = String("Applied ") + definition.code + " successfully.";
-    }
+  if (changedCount == 0) {
+    lastCts400Result = "No CTS400 settings changed.";
     webServer.sendHeader("Location", "/");
     webServer.send(303);
     return;
   }
 
-  webServer.send(400, "text/plain", "Unknown CTS400 setting.");
+  const bool connected = connectToNilan();
+  String result = "CTS400 update:";
+  String emailRows;
+  size_t failedCount = 0;
+  for (size_t i = 0; i < CTS400_SETTINGS_LIST_COUNT; ++i) {
+    if (!changed[i]) {
+      continue;
+    }
+    const Cts400SettingDefinition& definition = cts400ListSetting(i);
+    const bool ok = connected && setNilanParameter(definition.code, newValues[i]);
+    if (!ok) {
+      ++failedCount;
+    }
+    const String change = String(oldValues[i]) + " → " + String(newValues[i]);
+    result += String("\n") + definition.code + " " + change +
+              (ok ? ": updated" : ": FAILED");
+    emailRows += String("<tr><td>") + definition.name + "</td><td>" +
+                 definition.code + "</td><td>" + change + "</td><td>" +
+                 (ok ? "Updated" : "Failed") + "</td></tr>";
+  }
+
+  lastCts400FailureCode = "";
+  if (!connected) {
+    result += "\nCould not connect to the Nilan CTS400 Unit.";
+  }
+
+  String emailHtml =
+      "<table border=\"1\" cellpadding=\"4\" cellspacing=\"0\">"
+      "<tr><th>Setting</th><th>Code</th><th>Change</th><th>Result</th></tr>";
+  emailHtml += emailRows;
+  emailHtml += "</table>";
+  emailHtml += String("<p>") + String(changedCount - failedCount) + " of " +
+               String(changedCount) + " changes succeeded.</p>";
+  if (!sendCts400UpdateEmail(emailHtml)) {
+    result += "\nThe email notification could not be sent.";
+  }
+
+  lastCts400Result = result;
+  webServer.sendHeader("Location", "/");
+  webServer.send(303);
 }
 
 bool applyModeSettings(const int settings[], bool includeRoomTemperature) {
@@ -1161,7 +1279,7 @@ void startWebServer() {
 
   webServer.on("/", HTTP_GET, handleHomepage);
   webServer.on("/settings", HTTP_POST, handleSettingsUpdate);
-  webServer.on("/cts400", HTTP_POST, handleCts400SettingApply);
+  webServer.on("/cts400", HTTP_POST, handleCts400SettingsUpdate);
   webServer.onNotFound([]() {
     webServer.send(404, "text/plain", "Not found");
   });
@@ -1178,6 +1296,7 @@ void sendEmailNotification() {
     message.subject = "Bedroom ventilation controller success";
     message.message = "<p>The controller configured the Nilan unit.</p>";
     message.message += buildNilanReport();
+    message.message += buildCts400SettingsTable();
   } else {
     message.subject = "Bedroom ventilation controller error";
     message.message =

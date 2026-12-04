@@ -11,11 +11,13 @@ An ESP32-S3 controller for automating a Nilan CTS400 ventilation unit.
 
 - Switches automatically between day and night ventilation schedules.
 - Interprets schedule times in Danish local time (Europe/Copenhagen), automatically switching between CET and CEST. The Local Control Page shows the controller's local clock.
-- Loads the schedule, winter period, and CTS400 settings from `/ventilation.cfg` on an SD card.
+- Loads the schedule, winter period, and Day Mode / Night Mode CTS400 settings from `/ventilation.cfg` on an SD card.
 - Supports separate Day Mode and Night Mode values for supply and extract fan levels 1–4 and RTS.
 - Applies the active mode's CTS400 values at startup and each mode transition; the Day Mode RTS value is applied during the Winter Period.
-- Serves a local web page that shows controller status, all supported Nilan CTS400 readings, and configurable CTS400 settings.
-- Lets users save validated mode settings and immediately apply supported individual settings from the web page.
+- Serves a local web page that shows controller status and live Nilan CTS400 readings.
+- Lists every CTS400 setting (code, name, value) read live from the unit; edit any values and press **Update** to send only the changed ones. Fan level and RTS edits are temporary and are reset at the next mode change. Other settings live only in the CTS400 unit.
+- Enforces no min/max limits on CTS400 values beyond whole numbers; the unit's reply decides whether a value is accepted.
+- Sends an email listing each changed setting (old → new, success or failure) after an update.
 - Can use DHCP by default or an optional static IP address, gateway, subnet mask, and DNS server.
 - Optionally reduces night fan levels as outdoor temperature falls below a configurable threshold.
 - Refreshes the temperature-based night fan adjustment every 15 minutes.
@@ -57,7 +59,7 @@ On first boot, the controller reads the SD configuration, joins Wi-Fi, synchroni
 
 ### 5. Open the web page
 
-Find the controller's IP address in the router's DHCP-client list, then open `http://<controller-ip>/`. The page displays current CTS400 readings and settings, and can update the SD-card configuration directly.
+Find the controller's IP address in the router's DHCP-client list, then open `http://<controller-ip>/`. The page displays current CTS400 readings and settings, can update the SD-card configuration directly, and can send changed CTS400 settings to the unit. The page does not refresh automatically; reload it to see fresh readings.
 
 The web page has no authentication. Keep the controller on a trusted local network and do not expose it directly to the internet.
 

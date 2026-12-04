@@ -9,9 +9,14 @@ night_end_time = 06:00
 winter_start_date = 10-01
 winter_end_date = 05-01
 
-# Day Mode and Night Mode CTS400 settings. Fan levels are 20-100 percent.
-# RTS is the wanted room-temperature setting (10-28). The Day RTS value is
-# applied during the Winter Period; the Night RTS value is always applied.
+# Day Mode and Night Mode CTS400 settings: fan levels 1-4 (percent) and RTS,
+# the wanted room-temperature setting. Values are whole numbers; the
+# controller enforces no limits and the CTS400 unit rejects values it does
+# not accept. The Day RTS value is applied during the Winter Period; the Night
+# RTS value is always applied.
+# Other CTS400 settings (SWT, DST, HHL, ...) live only in the CTS400 unit and
+# are edited from the web page. Older files with swt/dst/... keys still load;
+# those keys are ignored.
 day_f1i = 20
 day_f2i = 35
 day_f3i = 55
@@ -30,18 +35,6 @@ night_f2o = 40
 night_f3o = 60
 night_f4o = 100
 night_rts = 15
-
-# CTS400 settings applied individually from the Local Control Page.
-# SWT is 5-20; DST is 1-5; DSP is 5-10; DMT is 5-60; FCP is 0-360;
-# DBS is 0-4; LHL is 0-3; HHL is 0 or 2-4.
-swt = 13
-dst = 3
-dsp = 7
-dmt = 30
-fcp = 90
-dbs = 0
-lhl = 1
-hhl = 3
 
 # Optional night-time cold-weather reduction. When enabled, the controller
 # reads GT8 (outdoor air temperature) every 15 minutes during night mode and
