@@ -34,16 +34,11 @@ Install `EMailSender` through Arduino IDE's Library Manager. USB host serial sup
 
 The controller uses the ESP32-S3 USB-OTG interface to communicate with the Nilan USB serial adapter. Set **Tools → USB Mode** to **USB-OTG (TinyUSB)** and **Tools → USB CDC On Boot** to **Disabled**; the USB host cannot start when the native USB device stack owns the OTG peripheral.
 
-### 2. Add local credentials
+### 2. Add credentials to the SD card
 
-Create `configs.h` alongside `BedroomVentilationController.ino`. This file is deliberately excluded from Git. Define the Wi-Fi and email values used by the sketch:
+Wi-Fi and email credentials are read at startup from `/secrets.cfg` on the SD card; they are never compiled into the firmware. This matters because release binaries in `latest-release/` are published in this public repository for OTA updates, and anything compiled in can be extracted from them.
 
-- `SSID` and `PASSWORD`
-- `EMAIL_SENDER_ADDRESS`, `EMAIL_SMTP_PASSWORD`, and `EMAIL_SENDER_NAME`
-- `EMAIL_SMTP_HOST` and `EMAIL_SMTP_PORT`
-- `EMAIL_RECIPIENT_ADDRESS`
-
-Keep this file private because it contains network and email credentials.
+Copy [`secrets.cfg.example`](BedroomVentilationController/secrets.cfg.example) to the root of the SD card as `secrets.cfg` and fill in the Wi-Fi name and password, the SMTP sender address, password, and host, and the recipient address. `email_smtp_port` and `email_sender_name` are optional. Never commit the real file. A missing or invalid `secrets.cfg` gives the same one-blink configuration error as a bad `ventilation.cfg`.
 
 ### 3. Prepare the SD card
 
@@ -55,7 +50,7 @@ The controller uses DHCP by default. To use a fixed address, uncomment and set a
 
 Connect the SD card using the SPI wiring expected by the ESP32 board, and connect the Nilan USB serial device to the ESP32-S3 USB-OTG host port. Select the board and upload port in Arduino IDE, then upload `BedroomVentilationController.ino`.
 
-On first boot, the controller reads the SD configuration, joins Wi-Fi, synchronizes its clock, and starts the web server. A missing or invalid `ventilation.cfg` causes a one-blink error pattern and the controller retries loading it once per minute.
+On first boot, the controller reads the SD configuration, joins Wi-Fi, synchronizes its clock, and starts the web server. A missing or invalid `ventilation.cfg` or `secrets.cfg` causes a one-blink error pattern and the controller retries loading them once per minute.
 
 ### 5. Open the web page
 

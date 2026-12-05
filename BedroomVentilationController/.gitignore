@@ -1,1 +1,3 @@
 configs.h
+secrets.cfg
+tools/InstallVentilationConfig/secrets_contents.h

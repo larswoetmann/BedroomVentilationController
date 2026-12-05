@@ -2,9 +2,53 @@
 #include <SPI.h>
 #include <SD.h>
 #include "config_contents.h"
+#if __has_include("secrets_contents.h")
+#include "secrets_contents.h"
+#define HAS_SECRETS 1
+#else
+#define HAS_SECRETS 0
+#endif
 
-constexpr char kPath[] = "/ventilation.cfg";
-constexpr char kTemp[] = "/ventilation-install.tmp";
+// Writes contents to a temporary file, verifies every byte, then replaces
+// path. Returns false (leaving any existing file unchanged) on failure.
+bool installFile(const char* path, const char* temp, const char* contents,
+                 size_t expected) {
+  if (SD.exists(temp) && !SD.remove(temp)) {
+    Serial.printf("ERROR: Cannot remove previous temporary file %s.\n", temp);
+    return false;
+  }
+  File file = SD.open(temp, FILE_WRITE);
+  if (!file) {
+    Serial.printf("ERROR: Cannot create temporary file %s.\n", temp);
+    return false;
+  }
+  size_t written = file.write(reinterpret_cast<const uint8_t*>(contents), expected);
+  file.close();
+  if (written != expected) {
+    Serial.printf("ERROR: Incomplete write of %s. Reset to retry.\n", path);
+    return false;
+  }
+  file = SD.open(temp, FILE_READ);
+  bool verified = file && file.size() == expected;
+  for (size_t i = 0; verified && i < expected; ++i) {
+    if (file.read() != static_cast<uint8_t>(contents[i])) verified = false;
+  }
+  file.close();
+  if (!verified) {
+    Serial.printf("ERROR: Verification of %s failed. Existing file left unchanged.\n", path);
+    return false;
+  }
+  if (SD.exists(path) && !SD.remove(path)) {
+    Serial.printf("ERROR: Cannot replace existing %s. Reset to retry.\n", path);
+    return false;
+  }
+  if (!SD.rename(temp, path)) {
+    Serial.printf("ERROR: Rename failed. Verified contents remain in %s. Reset to retry.\n", temp);
+    return false;
+  }
+  Serial.printf("SUCCESS: %s written and verified.\n", path);
+  return true;
+}
 
 void setup() {
   Serial.begin(115200);
@@ -15,41 +59,17 @@ void setup() {
     Serial.println("ERROR: Cannot mount SD card. Insert a FAT32-formatted card and reset.");
     return;
   }
-  if (SD.exists(kTemp) && !SD.remove(kTemp)) {
-    Serial.println("ERROR: Cannot remove previous temporary file.");
-    return;
+  bool ok = installFile("/ventilation.cfg", "/ventilation-install.tmp",
+                        kConfig, sizeof(kConfig) - 1);
+#if HAS_SECRETS
+  ok = ok && installFile("/secrets.cfg", "/secrets-install.tmp",
+                         kSecrets, sizeof(kSecrets) - 1);
+#else
+  Serial.println("NOTE: secrets_contents.h not found; /secrets.cfg was not written.");
+#endif
+  if (ok) {
+    Serial.println("Done. Upload the controller sketch now.");
   }
-  File file = SD.open(kTemp, FILE_WRITE);
-  if (!file) {
-    Serial.println("ERROR: Cannot create temporary file.");
-    return;
-  }
-  const size_t expected = sizeof(kConfig) - 1;
-  size_t written = file.write(reinterpret_cast<const uint8_t*>(kConfig), expected);
-  file.close();
-  if (written != expected) {
-    Serial.println("ERROR: Incomplete write. Reset to retry.");
-    return;
-  }
-  file = SD.open(kTemp, FILE_READ);
-  bool verified = file && file.size() == expected;
-  for (size_t i = 0; verified && i < expected; ++i) {
-    if (file.read() != static_cast<uint8_t>(kConfig[i])) verified = false;
-  }
-  file.close();
-  if (!verified) {
-    Serial.println("ERROR: Verification failed. Existing configuration left unchanged.");
-    return;
-  }
-  if (SD.exists(kPath) && !SD.remove(kPath)) {
-    Serial.println("ERROR: Cannot replace existing configuration. Reset to retry.");
-    return;
-  }
-  if (!SD.rename(kTemp, kPath)) {
-    Serial.println("ERROR: Rename failed. Verified contents remain in temporary file. Reset to retry.");
-    return;
-  }
-  Serial.println("SUCCESS: /ventilation.cfg written and verified. Upload the controller sketch now.");
   SD.end();
 }
 

@@ -8,7 +8,6 @@
 #include <stdlib.h>
 #include <sys/time.h>
 #include <time.h>
-#include "configs.h"
 #include <EMailSender.h>
 #include <HTTPClient.h>
 #include <Update.h>
@@ -21,7 +20,7 @@
 const char* firmwareUrl = "https://raw.githubusercontent.com/larswoetmann/BedroomVentilationController/refs/heads/main/BedroomVentilationController/latest-release/BedroomVentilationController.ino.bin";
 const char* versionUrl = "https://raw.githubusercontent.com/larswoetmann/BedroomVentilationController/refs/heads/main/BedroomVentilationController/latest-release/version.txt";
 // Current firmware version
-const char* currentFirmwareVersion = "1.2"; //Remember to update this, and remember to update the version number in version.txt
+const char* currentFirmwareVersion = "1.3"; //Remember to update this, and remember to update the version number in version.txt
 
 
 // Danish wall-clock time: CET in winter, CEST in summer.
@@ -46,6 +45,9 @@ constexpr float NILAN_TEMPERATURE_DIVISOR = 10.0f;
 constexpr char CONFIG_FILE_PATH[] = "/ventilation.cfg";
 constexpr char CONFIG_TEMP_FILE_PATH[] = "/ventilation.tmp";
 constexpr char CONFIG_BACKUP_FILE_PATH[] = "/ventilation.bak";
+// Wi-Fi and email credentials. Kept on the SD card, never compiled into the
+// firmware, because release binaries are published publicly for OTA updates.
+constexpr char SECRETS_FILE_PATH[] = "/secrets.cfg";
 
 USBHostSerialClass nilan;
 bool usbHostStarted = false;
@@ -167,9 +169,21 @@ struct ControllerConfiguration {
 
 ControllerConfiguration configuration;
 
-EMailSender emailSender(EMAIL_SENDER_ADDRESS, EMAIL_SMTP_PASSWORD,
-                        EMAIL_SENDER_ADDRESS, EMAIL_SENDER_NAME,
-                        EMAIL_SMTP_HOST, EMAIL_SMTP_PORT);
+struct ControllerSecrets {
+  String wifiSsid;
+  String wifiPassword;
+  String emailSenderAddress;
+  String emailSmtpPassword;
+  String emailSenderName;
+  String emailSmtpHost;
+  uint16_t emailSmtpPort;
+  String emailRecipientAddress;
+};
+
+ControllerSecrets secrets;
+
+// Configured from /secrets.cfg by loadSecrets().
+EMailSender emailSender("", "");
 
 void blinkError(int count);
 void handleHomepage();
@@ -461,6 +475,90 @@ bool loadConfiguration() {
   loaded.useStaticIp = foundStaticIp;
   loaded.useNightTemperatureReduction = foundNightTemperatureThreshold;
   configuration = loaded;
+  return true;
+}
+
+// Reads /secrets.cfg. Lines are "key = value"; only lines starting with '#'
+// are comments, and the value is everything after the first '=', so
+// passwords may contain '#' and '='. Unknown keys are rejected to catch typos.
+bool loadSecrets() {
+  File file = SD.open(SECRETS_FILE_PATH, FILE_READ);
+  if (!file) {
+    return false;
+  }
+
+  ControllerSecrets loaded;
+  loaded.emailSenderName = "Bedroom Ventilation Controller";
+  loaded.emailSmtpPort = 465;
+  bool foundSsid = false;
+  bool foundWifiPassword = false;
+  bool foundSenderAddress = false;
+  bool foundSmtpPassword = false;
+  bool foundSmtpHost = false;
+  bool foundRecipient = false;
+
+  while (file.available()) {
+    String line = file.readStringUntil('\n');
+    line.trim();
+    if (line.isEmpty() || line[0] == '#') {
+      continue;
+    }
+    const int separator = line.indexOf('=');
+    if (separator <= 0) {
+      file.close();
+      return false;
+    }
+    String key = line.substring(0, separator);
+    String value = line.substring(separator + 1);
+    key.trim();
+    value.trim();
+
+    if (key == "wifi_ssid") {
+      loaded.wifiSsid = value;
+      foundSsid = !value.isEmpty();
+    } else if (key == "wifi_password") {
+      loaded.wifiPassword = value;  // May be empty for an open network.
+      foundWifiPassword = true;
+    } else if (key == "email_sender_address") {
+      loaded.emailSenderAddress = value;
+      foundSenderAddress = !value.isEmpty();
+    } else if (key == "email_smtp_password") {
+      loaded.emailSmtpPassword = value;
+      foundSmtpPassword = !value.isEmpty();
+    } else if (key == "email_sender_name") {
+      loaded.emailSenderName = value;
+    } else if (key == "email_smtp_host") {
+      loaded.emailSmtpHost = value;
+      foundSmtpHost = !value.isEmpty();
+    } else if (key == "email_smtp_port") {
+      int port;
+      if (!parseInteger(value, 1, 65535, port)) {
+        file.close();
+        return false;
+      }
+      loaded.emailSmtpPort = static_cast<uint16_t>(port);
+    } else if (key == "email_recipient_address") {
+      loaded.emailRecipientAddress = value;
+      foundRecipient = !value.isEmpty();
+    } else {
+      file.close();
+      return false;
+    }
+  }
+  file.close();
+
+  if (!foundSsid || !foundWifiPassword || !foundSenderAddress ||
+      !foundSmtpPassword || !foundSmtpHost || !foundRecipient) {
+    return false;
+  }
+
+  secrets = loaded;
+  emailSender.setEMailLogin(secrets.emailSenderAddress.c_str());
+  emailSender.setEMailFrom(secrets.emailSenderAddress.c_str());
+  emailSender.setEMailPassword(secrets.emailSmtpPassword.c_str());
+  emailSender.setNameFrom(secrets.emailSenderName.c_str());
+  emailSender.setSMTPServer(secrets.emailSmtpHost.c_str());
+  emailSender.setSMTPPort(secrets.emailSmtpPort);
   return true;
 }
 
@@ -1012,7 +1110,7 @@ bool sendCts400UpdateEmail(const String& changesHtml) {
   message.subject = "Bedroom ventilation CTS400 settings updated";
   message.message = "<p>CTS400 settings were updated from the Local Control Page.</p>";
   message.message += changesHtml;
-  return emailSender.send(EMAIL_RECIPIENT_ADDRESS, message).status;
+  return emailSender.send(secrets.emailRecipientAddress.c_str(), message).status;
 }
 
 // Sends every changed CTS400 Settings List value to the unit, continuing
@@ -1253,7 +1351,7 @@ bool connectNetwork() {
                    configuration.staticSubnet, configuration.staticDns)) {
     return false;
   }
-  WiFi.begin(SSID, PASSWORD);
+  WiFi.begin(secrets.wifiSsid.c_str(), secrets.wifiPassword.c_str());
 
   unsigned long startedAt = millis();
   while (WiFi.status() != WL_CONNECTED) {
@@ -1322,7 +1420,7 @@ void sendEmailNotification() {
   }
 
   if (connectNetwork()) {
-    const EMailSender::Response response = emailSender.send(EMAIL_RECIPIENT_ADDRESS, message);
+    const EMailSender::Response response = emailSender.send(secrets.emailRecipientAddress.c_str(), message);
     if (!response.status) {
       status = ControllerStatus::ErrorEmail;
     }
@@ -1355,7 +1453,7 @@ void blinkLong() {
 void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, LOW);
-  if (!loadConfiguration()) {
+  if (!loadConfiguration() || !loadSecrets()) {
     status = ControllerStatus::ErrorConfiguration;
     return;
   }
@@ -1385,7 +1483,7 @@ void loop() {
 
   if (status == ControllerStatus::ErrorConfiguration) {
     blinkError(1);
-    if (loadConfiguration()) {
+    if (loadConfiguration() && loadSecrets()) {
       status = ControllerStatus::NotSet;
     }
     return;
@@ -1580,6 +1678,6 @@ void sendUpdateEmailNotification() {
   EMailSender::EMailMessage message;
   message.subject = "Bedroom ventilation controller updated";
   message.message = "<p>The controller software updated.</p>";
-  const EMailSender::Response response = emailSender.send(EMAIL_RECIPIENT_ADDRESS, message);
+  const EMailSender::Response response = emailSender.send(secrets.emailRecipientAddress.c_str(), message);
 }
 #pragma endregion

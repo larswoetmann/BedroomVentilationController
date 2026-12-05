@@ -2,6 +2,9 @@
 
 This temporary sketch writes the bundled snapshot of `ventilation.cfg.example`
 to `/ventilation.cfg` on the Adafruit Metro ESP32-S3 built-in SD card.
+If `secrets_contents.h` exists, it also writes `/secrets.cfg` with your Wi-Fi
+and email credentials: copy `secrets_contents.h.example` to
+`secrets_contents.h` and fill in every value first. That file is ignored by Git.
 It overwrites an existing configuration after verifying every byte of the
 temporary file. Other files are left untouched. It does not format the card.
 Each reset with Serial Monitor connected installs the bundled configuration again.
