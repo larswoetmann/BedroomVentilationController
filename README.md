@@ -13,7 +13,7 @@ An ESP32-S3 controller for automating a Nilan CTS400 ventilation unit.
 - Interprets schedule times in Danish local time (Europe/Copenhagen), automatically switching between CET and CEST. The Local Control Page shows the controller's local clock.
 - Loads the schedule, winter period, and Day Mode / Night Mode CTS400 settings from `/ventilation.cfg` on an SD card.
 - Supports separate Day Mode and Night Mode values for supply and extract fan levels 1–4 and RTS.
-- Applies the active mode's CTS400 values at startup and each mode transition; the Day Mode RTS value is applied during the Winter Period.
+- Writes the mode's CTS400 values only when Day Mode or Night Mode begins at its scheduled time; startup, restarts, and error recovery do not rewrite them; the Day Mode RTS value is applied during the Winter Period.
 - Serves a local web page that shows controller status and live Nilan CTS400 readings.
 - Lists every CTS400 setting (code, name, value) read live from the unit; edit any values and press **Update** to send only the changed ones. Fan level and RTS edits are temporary and are reset at the next mode change. Other settings live only in the CTS400 unit.
 - Enforces no min/max limits on CTS400 values beyond whole numbers; the unit's reply decides whether a value is accepted.

@@ -5,5 +5,5 @@
   "fqbn": "esp32:esp32:adafruit_metro_esp32s3:UploadSpeed=921600,USBMode=default,CDCOnBoot=default,MSCOnBoot=default,DFUOnBoot=default,UploadMode=cdc,CPUFreq=240,FlashMode=qio,FlashSize=16M,PartitionScheme=tinyuf2,DebugLevel=none,PSRAM=opi,LoopCore=1,EventsCore=1,EraseFlash=none,ZigbeeMode=default",
   "hardwareFolders": "C:\\Users\\Z6LWO\\AppData\\Local\\Arduino15\\packages\\esp32\\hardware\\esp32\\3.3.12,C:\\Users\\Z6LWO\\AppData\\Local\\Arduino15\\packages\\esp32\\hardware\\esp32\\3.3.12",
   "otherLibrariesFolders": "C:\\Users\\Z6LWO\\Documents\\Arduino\\libraries",
-  "sketchLocation": "c:\\Projekter\\Private\\BedroomVentilationController\\BedroomVentilationController"
+  "sketchLocation": "C:\\Projekter\\Private\\BedroomVentilationController\\BedroomVentilationController"
 }

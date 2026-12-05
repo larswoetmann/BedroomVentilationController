@@ -21,7 +21,7 @@
 const char* firmwareUrl = "https://raw.githubusercontent.com/larswoetmann/BedroomVentilationController/refs/heads/main/BedroomVentilationController/latest-release/BedroomVentilationController.ino.bin";
 const char* versionUrl = "https://raw.githubusercontent.com/larswoetmann/BedroomVentilationController/refs/heads/main/BedroomVentilationController/latest-release/version.txt";
 // Current firmware version
-const char* currentFirmwareVersion = "1.1"; //Remember to update this, and remember to update the version number in version.txt
+const char* currentFirmwareVersion = "1.2"; //Remember to update this, and remember to update the version number in version.txt
 
 
 // Danish wall-clock time: CET in winter, CEST in summer.
@@ -53,7 +53,9 @@ WebServer webServer(80);
 bool webServerStarted = false;
 unsigned long lastControlCycleAt = 0;
 unsigned long lastNightTemperatureCheckAt = 0;
-int activeNightVentilationReduction = -1;
+// -1 means unknown: no Night Mode settings written since startup.
+constexpr int UNKNOWN_NIGHT_VENTILATION_REDUCTION = -1;
+int activeNightVentilationReduction = UNKNOWN_NIGHT_VENTILATION_REDUCTION;
 String lastCts400Result;
 String lastCts400FailureCode;
 String usbEnumerationLog;
@@ -140,6 +142,10 @@ enum class ControllerStatus {
 };
 
 ControllerStatus status = ControllerStatus::NotSet;
+// The mode last written to the CTS400 (or adopted at startup without writing).
+// NotSet until the first control cycle with a valid clock. Errors recover to
+// this mode, so mode settings are only written when Day or Night begins.
+ControllerStatus activeMode = ControllerStatus::NotSet;
 tm currentTime;
 
 struct ControllerConfiguration {
@@ -913,7 +919,7 @@ void appendSettings(String& page) {
     appendCts400Input(page, String("night_") + MODE_SETTING_DEFINITIONS[i].key,
                       MODE_SETTING_DEFINITIONS[i], configuration.nightModeSettings[i]);
   }
-  page += "</fieldset><p>Mode settings are saved now and applied when that mode begins, including after startup.</p>";
+  page += "</fieldset><p>Mode settings are saved now and written to the CTS400 when that mode begins (not at startup).</p>";
   page += "<fieldset><legend>Night outdoor-temperature reduction</legend>";
   page += "<label><input type=\"checkbox\" name=\"use_night_temperature_reduction\"";
   if (configuration.useNightTemperatureReduction) {
@@ -1142,6 +1148,12 @@ bool applyNightVentilationForTemperature() {
     return false;
   }
 
+  if (activeNightVentilationReduction == UNKNOWN_NIGHT_VENTILATION_REDUCTION) {
+    // Started during Night Mode without writing: record the current step and
+    // only write when it changes.
+    activeNightVentilationReduction = reduction;
+    return true;
+  }
   if (reduction == activeNightVentilationReduction) {
     return true;
   }
@@ -1195,7 +1207,6 @@ bool isNightTime(const tm& currentTime) {
 }
 
 void startNight() {
-  activeNightVentilationReduction = -1;
   lastCts400FailureCode = "";
   if (!connectToNilan() || !applyNightModeSettings()) {
     lastCts400Result = "Could not apply Night Mode settings.";
@@ -1207,6 +1218,7 @@ void startNight() {
   }
 
   status = ControllerStatus::Night;
+  activeMode = ControllerStatus::Night;
   lastNightTemperatureCheckAt = millis();
   return;
 }
@@ -1224,7 +1236,7 @@ void stopNight(const tm& currentTime) {
   }
 
   status = ControllerStatus::Day;
-  activeNightVentilationReduction = -1;
+  activeMode = ControllerStatus::Day;
   lastNightTemperatureCheckAt = 0;
   return;
 }
@@ -1383,21 +1395,30 @@ void loop() {
     status = ControllerStatus::ErrorNetwork;
     if (connectNetworkAndSetTime()) {
       startWebServer();
-      status = ControllerStatus::NotSet;
+      status = activeMode;
     }
     return;
   }
   const bool nightTime = isNightTime(currentTime);
 
+  if (activeMode == ControllerStatus::NotSet) {
+    // Startup: adopt the scheduled mode without writing to the CTS400.
+    // Mode settings are written only when Night or Day begins.
+    activeMode = nightTime ? ControllerStatus::Night : ControllerStatus::Day;
+    status = activeMode;
+    if (nightTime) {
+      lastNightTemperatureCheckAt = millis();
+    }
+    lastCts400Result = String("Started in ") + statusName(activeMode) +
+        " Mode. CTS400 settings were not written; they are written when the next mode begins.";
+    return;
+  }
+
   bool statusChanged = false;
-  if ((status == ControllerStatus::NotSet ||
-       status == ControllerStatus::Day) &&
-      nightTime) {
+  if (status == ControllerStatus::Day && nightTime) {
     startNight();
     statusChanged = true;
-  } else if ((status == ControllerStatus::NotSet ||
-              status == ControllerStatus::Night) &&
-             !nightTime) {
+  } else if (status == ControllerStatus::Night && !nightTime) {
     stopNight(currentTime);
     statusChanged = true;
   }
@@ -1426,14 +1447,17 @@ void loop() {
     blinkError(2);
     if (connectNetworkAndSetTime()) {
       startWebServer();
-      status = ControllerStatus::NotSet;
+      status = activeMode;
     }
   } else if (status == ControllerStatus::ErrorNilan) {
+    // A failed mode change leaves activeMode on the old mode, so the change is
+    // retried next cycle. A failed temperature adjustment is retried at the
+    // next 15-minute check without rewriting the mode.
     blinkError(3);
-    status = ControllerStatus::NotSet;
+    status = activeMode;
   } else if (status == ControllerStatus::ErrorEmail) {
     blinkError(4);
-    status = ControllerStatus::NotSet;
+    status = activeMode;
   }
 
 }

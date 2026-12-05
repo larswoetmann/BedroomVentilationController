@@ -69,7 +69,7 @@ A CTS400 value with a confirmed write operation and a known value format.
 _Avoid_: Writable value, editable parameter
 
 **Operating-Mode CTS400 Setting**:
-A configured value for a Validated CTS400 Setting in either Day Mode or Night Mode. The Ventilation Controller writes the stored value to the Nilan CTS400 Unit when that mode begins, including after startup; the Day Mode RTS value is applied during the Winter Period.
+A configured value for a Validated CTS400 Setting in either Day Mode or Night Mode. The Ventilation Controller writes the stored value to the Nilan CTS400 Unit only when that mode begins at its scheduled time, never at startup; the Day Mode RTS value is applied during the Winter Period.
 _Avoid_: Manual override, immediate CTS400 edit
 
 **Immediate CTS400 Setting**:
